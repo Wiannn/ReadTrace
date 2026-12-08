@@ -1352,17 +1352,21 @@ object AutoWallpaperGenerator {
     }
 
     private fun toWeReadBookItemFromShelf(context: Context, apiKey: String, book: WeReadClient.ShelfBook): BookItem {
-        val progress = if (book.bookKey.isNotBlank()) {
+        val isAlbum = book.bookKey.startsWith("album:")
+        val progress = if (!isAlbum && book.bookKey.isNotBlank()) {
             WeReadClient.fetchBookProgress(context, apiKey, book.bookKey)
         } else {
             null
         }
         val progressValue = progress?.progressPercent
         val progressText = progressValue?.let { "${it.coerceIn(0, 100)}%" }
-        val status = when (book.status) {
-            2 -> 2
-            1 -> 1
-            else -> if (progressValue != null && progressValue > 0) 1 else 0
+        // 用户手动标记读完优先于阅读位置；专辑的 finish 只表示专辑完结，按阅读痕迹判断
+        val status = when {
+            book.finishReading == true -> 2
+            book.finishReading == false -> if (progressValue == 0 && book.readUpdateTimeMs <= 0L) 0 else 1
+            progressValue != null && progressValue >= 100 -> 2
+            progressValue != null && progressValue > 0 -> 1
+            else -> book.status
         }
         val durationSeconds = progress?.recordReadingSeconds ?: 0L
         return BookItem(

@@ -1,6 +1,7 @@
 package com.dmer.neoreaderrecords
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -30,6 +31,24 @@ object WeReadClient {
         } else {
             ""
         }
+
+    // 业务契约校验：只检查返回结构，不下载、不执行远端返回的任何指令
+    private fun validateGatewayResponse(api: String, json: JSONObject) {
+        val errCode = json.opt("errcode")
+        require(errCode == null || errCode is Number) { "微信接口错误码格式变化，请更新 App" }
+        if (errCode is Number && errCode.toLong() != 0L) {
+            error("微信接口错误 errcode=${errCode.toLong()}；请检查 Key 或接口状态")
+        }
+        val valid = when (api) {
+            "/shelf/sync" -> json.opt("books") is JSONArray
+            "/readdata/detail" -> json.opt("totalReadTime") is Number && json.opt("readTimes") is JSONObject
+            "/book/getprogress" -> json.opt("book") is JSONObject
+            "/book/bookmarklist" -> json.opt("updated") is JSONArray
+            "/review/list/mine" -> json.opt("reviews") is JSONArray
+            else -> false
+        }
+        require(valid) { "微信接口未返回可识别的业务数据（$api），请检查接口状态或更新 App" }
+    }
 
     data class State(
         val maskedKey: String,
@@ -94,7 +113,8 @@ object WeReadClient {
         val author: String,
         val coverUrl: String,
         val readUpdateTimeMs: Long,
-        val status: Int
+        val status: Int,
+        val finishReading: Boolean? = null
     )
 
     data class ShelfSnapshotResult(
@@ -393,14 +413,26 @@ object WeReadClient {
                     val book = books.optJSONObject(i) ?: continue
                     val bookId = book.optString("bookId", "").trim()
                     if (bookId.isBlank()) continue
+                    val finishReading = when (book.opt("finishReading")?.toString()) {
+                        "1" -> true
+                        "0" -> false
+                        else -> null
+                    }
+                    val readUpdateTimeMs = normalizeEpochMs(book.optLong("readUpdateTime", 0L))
                     out.add(
                         ShelfBook(
                             bookKey = bookId,
                             title = book.optString("title", "未知书籍").ifBlank { "未知书籍" },
                             author = book.optString("author", "未知作者").ifBlank { "未知作者" },
                             coverUrl = book.optString("cover", "").trim(),
-                            readUpdateTimeMs = normalizeEpochMs(book.optLong("readUpdateTime", 0L)),
-                            status = if (book.optInt("finishReading", 0) == 1) 2 else 1
+                            readUpdateTimeMs = readUpdateTimeMs,
+                            // finishReading 是用户手动标记，优先于阅读位置；没有标记时按阅读痕迹判断
+                            status = when {
+                                finishReading == true -> 2
+                                readUpdateTimeMs > 0L -> 1
+                                else -> 0
+                            },
+                            finishReading = finishReading
                         )
                     )
                 }
@@ -412,14 +444,16 @@ object WeReadClient {
                     val extra = album.optJSONObject("albumInfoExtra")
                     val albumId = info.optString("albumId", "").trim()
                     if (albumId.isBlank()) continue
+                    val readUpdateTimeMs = normalizeEpochMs(extra?.optLong("lectureReadUpdateTime", 0L) ?: 0L)
                     out.add(
                         ShelfBook(
                             bookKey = "album:$albumId",
                             title = info.optString("name", "未知专辑").ifBlank { "未知专辑" },
                             author = info.optString("authorName", "未知作者").ifBlank { "未知作者" },
                             coverUrl = info.optString("cover", "").trim(),
-                            readUpdateTimeMs = normalizeEpochMs(extra?.optLong("lectureReadUpdateTime", 0L) ?: 0L),
-                            status = if (info.optInt("finish", 0) == 1) 2 else 1
+                            readUpdateTimeMs = readUpdateTimeMs,
+                            // albumInfo.finish 表示专辑是否完结，不代表用户听完
+                            status = if (readUpdateTimeMs > 0L) 1 else 0
                         )
                     )
                 }
@@ -648,12 +682,9 @@ object WeReadClient {
         if (candidates.isEmpty()) {
             return LatestNoteResult(true, bookId, "", "", 0L, "无可导出摘录")
         }
-        val shortCandidates = candidates.filter { it.text.length <= 30 }
-        val selected = if (shortCandidates.isNotEmpty()) {
-            shortCandidates.maxByOrNull { it.createTimeMs }
-        } else {
-            candidates.minByOrNull { it.text.length }
-        } ?: candidates.maxByOrNull { it.createTimeMs }!!
+        // 取最新一条，而不是最短的一条
+        val selected = candidates.maxByOrNull { it.createTimeMs }
+            ?: return LatestNoteResult(true, bookId, "", "", 0L, "无可导出摘录")
         return LatestNoteResult(true, bookId, selected.text, selected.type, selected.createTimeMs, selected.type)
     }
 
@@ -675,7 +706,11 @@ object WeReadClient {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            HttpResult(code, stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty())
+            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code in 200..299) {
+                validateGatewayResponse(JSONObject(body).optString("api_name"), JSONObject(response))
+            }
+            HttpResult(code, response)
         } finally {
             conn.disconnect()
         }
