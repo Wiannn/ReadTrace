@@ -21,7 +21,15 @@ object WeReadClient {
     private const val KEY_LAST_COVER_BYTES = "weread_last_cover_bytes"
     private const val KEY_WEREAD_NICKNAME = "weread_nickname"
     private const val API_GATEWAY = "https://i.weread.qq.com/api/agent/gateway"
-    private const val SKILL_VERSION = "1.0.4"
+    // 已验证的业务契约版本；微信返回 upgrade_info 时只作提示，不再中断数据读取
+    private const val SKILL_VERSION = "1.0.6"
+
+    private fun upgradeNotice(json: JSONObject): String =
+        if (json.has("upgrade_info") && !json.isNull("upgrade_info")) {
+            "\n微信读书 Skill 有新版提示，当前数据仍可正常读取"
+        } else {
+            ""
+        }
 
     data class State(
         val maskedKey: String,
@@ -175,10 +183,6 @@ object WeReadClient {
                 return saveFailure(context, "HTTP ${result.code}: ${result.body.take(120)}")
             }
             val json = JSONObject(result.body)
-            val upgradeInfo = json.optJSONObject("upgrade_info")
-            if (upgradeInfo != null) {
-                return saveFailure(context, "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}")
-            }
             val errCode = json.optInt("errcode", 0)
             if (errCode != 0) {
                 return saveFailure(context, "接口错误 errcode=$errCode ${json.optString("errmsg", "").take(80)}")
@@ -203,7 +207,7 @@ object WeReadClient {
                 TestResult(
                     ok = true,
                     status = "连接成功",
-                    detail = "书架可见条目 $total 个：电子书 $bookCount，专辑/有声书 $albumCount，文章收藏 ${if (hasMp) "有" else "无"}",
+                    detail = "书架可见条目 $total 个：电子书 $bookCount，专辑/有声书 $albumCount，文章收藏 ${if (hasMp) "有" else "无"}" + upgradeNotice(json),
                     bookCount = bookCount,
                     albumCount = albumCount,
                     hasMp = hasMp
@@ -233,10 +237,6 @@ object WeReadClient {
                 return ReadStatsResult(false, "读取失败", "HTTP ${result.code}: ${result.body.take(120)}", mode, 0L, 0L, 0, emptyList())
             }
             val json = JSONObject(result.body)
-            val upgradeInfo = json.optJSONObject("upgrade_info")
-            if (upgradeInfo != null) {
-                return ReadStatsResult(false, "读取失败", "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}", mode, 0L, 0L, 0, emptyList())
-            }
             val errCode = json.optInt("errcode", 0)
             if (errCode != 0) {
                 return ReadStatsResult(false, "读取失败", "接口错误 errcode=$errCode ${json.optString("errmsg", "").take(80)}", mode, 0L, 0L, 0, emptyList())
@@ -259,7 +259,8 @@ object WeReadClient {
                 }
             }
             val detail = "${modeLabel(mode)}：总时长 ${formatSeconds(total)}，阅读天数 ${readDays} 天，自然日均 ${formatSeconds(average)}" +
-                if (top.isEmpty()) "" else "\n排行：${top.joinToString("；")}"
+                (if (top.isEmpty()) "" else "\n排行：${top.joinToString("；")}") +
+                upgradeNotice(json)
             AutoRefreshLog.i(context, "WeRead stats success mode=$mode total=$total readDays=$readDays top=${top.joinToString("|")}")
             ReadStatsResult(true, "读取成功", detail, mode, total, average, readDays, top)
         } catch (e: Exception) {
@@ -285,10 +286,6 @@ object WeReadClient {
                 return CoverCacheResult(false, "缓存失败", "HTTP ${result.code}: ${result.body.take(120)}", "", "", "", "", "", 0L, false)
             }
             val json = JSONObject(result.body)
-            val upgradeInfo = json.optJSONObject("upgrade_info")
-            if (upgradeInfo != null) {
-                return CoverCacheResult(false, "缓存失败", "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}", "", "", "", "", "", 0L, false)
-            }
             val errCode = json.optInt("errcode", 0)
             if (errCode != 0) {
                 return CoverCacheResult(false, "缓存失败", "接口错误 errcode=$errCode ${json.optString("errmsg", "").take(80)}", "", "", "", "", "", 0L, false)
@@ -382,14 +379,6 @@ object WeReadClient {
                 return ShelfSnapshotResult(false, "HTTP ${result.code}: ${result.body.take(120)}", emptyList())
             }
             val json = JSONObject(result.body)
-            val upgradeInfo = json.optJSONObject("upgrade_info")
-            if (upgradeInfo != null) {
-                return ShelfSnapshotResult(
-                    false,
-                    "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}",
-                    emptyList()
-                )
-            }
             val errCode = json.optInt("errcode", 0)
             if (errCode != 0) {
                 return ShelfSnapshotResult(
@@ -517,10 +506,6 @@ object WeReadClient {
                 return WallpaperStatsResult(false, "读取失败", "HTTP ${result.code}: ${result.body.take(120)}", mode, 0L, 0L, 0, emptyList(), emptyList())
             }
             val json = JSONObject(result.body)
-            val upgradeInfo = json.optJSONObject("upgrade_info")
-            if (upgradeInfo != null) {
-                return WallpaperStatsResult(false, "读取失败", "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}", mode, 0L, 0L, 0, emptyList(), emptyList())
-            }
             val errCode = json.optInt("errcode", 0)
             if (errCode != 0) {
                 return WallpaperStatsResult(false, "读取失败", "接口错误 errcode=$errCode ${json.optString("errmsg", "").take(80)}", mode, 0L, 0L, 0, emptyList(), emptyList())
@@ -584,10 +569,6 @@ object WeReadClient {
                 return BookProgressResult(false, null, 0L, 0L, "HTTP ${result.code}")
             }
             val json = JSONObject(result.body)
-            val upgradeInfo = json.optJSONObject("upgrade_info")
-            if (upgradeInfo != null) {
-                return BookProgressResult(false, null, 0L, 0L, "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}")
-            }
             val errCode = json.optInt("errcode", 0)
             if (errCode != 0) {
                 return BookProgressResult(false, null, 0L, 0L, "接口错误 errcode=$errCode ${json.optString("errmsg", "").take(80)}")
@@ -625,10 +606,6 @@ object WeReadClient {
             AutoRefreshLog.i(context, "WeRead latest note bookmarks http bookId=${bookId.take(10)} code=${bookmarkResult.code} bytes=${bookmarkResult.body.length}")
             if (bookmarkResult.code in 200..299) {
                 val json = JSONObject(bookmarkResult.body)
-                val upgradeInfo = json.optJSONObject("upgrade_info")
-                if (upgradeInfo != null) {
-                    return LatestNoteResult(false, bookId, "", "", 0L, "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}")
-                }
                 if (json.optInt("errcode", 0) == 0) {
                     val updated = json.optJSONArray("updated")
                     if (updated != null) {
@@ -652,10 +629,6 @@ object WeReadClient {
             AutoRefreshLog.i(context, "WeRead latest note reviews http bookId=${bookId.take(10)} code=${reviewResult.code} bytes=${reviewResult.body.length}")
             if (reviewResult.code in 200..299) {
                 val json = JSONObject(reviewResult.body)
-                val upgradeInfo = json.optJSONObject("upgrade_info")
-                if (upgradeInfo != null) {
-                    return LatestNoteResult(false, bookId, "", "", 0L, "Skill 需要升级：${upgradeInfo.optString("message", "请升级 skill")}")
-                }
                 if (json.optInt("errcode", 0) == 0) {
                     val reviews = json.optJSONArray("reviews")
                     if (reviews != null) {

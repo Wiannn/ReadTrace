@@ -1348,7 +1348,13 @@ class MainActivity : ComponentActivity() {
         isTestingWeRead = true
         changeStateText.text = "状态: 正在生成${sourceLabel}预览..."
         Thread {
-            val preview = buildSourcePreviewForWallpaperMode(settings)
+            var buildError = ""
+            val preview = runCatching {
+                buildSourcePreviewForWallpaperMode(settings)
+            }.getOrElse {
+                buildError = "${it.javaClass.simpleName}: ${it.message ?: "生成失败"}"
+                null
+            }
             runOnUiThread {
                 isTestingWeRead = false
                 if (preview != null) {
@@ -1358,7 +1364,8 @@ class MainActivity : ComponentActivity() {
                     refreshPreview()
                     showPreviewPage()
                 } else {
-                    lastWeReadWallpaperDebug = "ok=false, period=$periodLabel"
+                    changeStateText.text = "状态: ${sourceLabel}预览生成失败"
+                    lastWeReadWallpaperDebug = "ok=false, period=$periodLabel, error=${buildError.ifBlank { "<none>" }}"
                 }
                 appendUiDebug("weread wallpaper $lastWeReadWallpaperDebug")
                 writeDebugLog("weread_wallpaper_preview")
@@ -1374,12 +1381,23 @@ class MainActivity : ComponentActivity() {
         val periodLabel = weReadPeriodLabel(settings.periodMode)
         val sourceLabel = "微信读书"
         isTestingWeRead = true
+        changeStateText.text = "状态: 正在生成${sourceLabel}壁纸..."
         Thread {
-            val preview = buildSourcePreviewForWallpaperMode(settings)
+            var buildError = ""
+            val preview = runCatching {
+                buildSourcePreviewForWallpaperMode(settings)
+            }.getOrElse {
+                buildError = "${it.javaClass.simpleName}: ${it.message ?: "生成失败"}"
+                null
+            }
             runOnUiThread {
                 isTestingWeRead = false
                 if (preview != null) {
-                    val saved = saveBitmapToPictures(preview.bitmap)
+                    val saved = runCatching { saveBitmapToPictures(preview.bitmap) }.getOrElse {
+                        changeStateText.text = "状态: ${sourceLabel}壁纸保存失败\n${it.javaClass.simpleName}: ${it.message ?: ""}"
+                        lastWeReadWallpaperDebug = "ok=false, period=$periodLabel, saveError=${it.javaClass.simpleName}"
+                        null
+                    } ?: return@runOnUiThread
                     previewBitmap = preview.bitmap
                     lastSavedPath = saved
                     previewPresetText = wallpaperSizeDisplayText(readSettingsFromUi())
@@ -1389,8 +1407,8 @@ class MainActivity : ComponentActivity() {
                     refreshPreview()
                     showPreviewPage()
                 } else {
-                    changeStateText.text = "状态: ${sourceLabel}生成失败"
-                    lastWeReadWallpaperDebug = "ok=false, period=$periodLabel, saved=<none>"
+                    changeStateText.text = "状态: ${sourceLabel}生成失败\n${buildError.ifBlank { "未读取到阅读数据，请检查 API Key 和网络" }}"
+                    lastWeReadWallpaperDebug = "ok=false, period=$periodLabel, saved=<none>, error=${buildError.ifBlank { "<none>" }}"
                 }
                 appendUiDebug("weread wallpaper generated $lastWeReadWallpaperDebug")
                 writeDebugLog("weread_wallpaper_generated")
